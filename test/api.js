@@ -324,3 +324,78 @@ describe("Group-testing functions", () => {
     );
   });
 });
+
+describe("MIMETypeParameters forEach callback contract", () => {
+  it("passes the parameters object as the callback's third argument", () => {
+    const { parameters } = new MIMEType("text/plain;a=b");
+    parameters.forEach((value, name, owner) => {
+      assert.equal(owner, parameters);
+      assert.equal(value, "b");
+      assert.equal(name, "a");
+    });
+  });
+
+  it("keeps callback mutations case-insensitive", () => {
+    const mimeType = new MIMEType("text/plain;a=b");
+    const names = [];
+    mimeType.parameters.forEach((value, name, owner) => {
+      names.push(name);
+      owner.set(name.toUpperCase(), value.toUpperCase());
+    });
+    assert.deepEqual(names, ["a"]);
+    assert.equal(mimeType.parameters.get("A"), "B");
+    assert.equal(mimeType.toString(), "text/plain;a=B");
+  });
+
+  it("matches native Map callback binding, return value, and live iteration", () => {
+    const thisArg = { context: true };
+    function visit(collection) {
+      const entries = [];
+      const result = collection.forEach(function (value, name, owner) {
+        entries.push([name, value, owner === collection, this === thisArg]);
+        if (name === "a") {
+          owner.delete("b");
+          owner.set("c", "3");
+        }
+      }, thisArg);
+      return { entries, result, remaining: Array.from(collection) };
+    }
+    assert.deepEqual(
+      visit(new MIMEType("text/plain;a=1;b=2").parameters),
+      visit(
+        new Map([
+          ["a", "1"],
+          ["b", "2"],
+        ]),
+      ),
+    );
+  });
+
+  it("matches native Map rejection of non-callable callbacks even when empty", () => {
+    for (const input of ["text/plain", "text/plain;a=b"]) {
+      const { parameters } = new MIMEType(input);
+      const map = new Map(parameters);
+      for (const callback of [undefined, null, 1, "callback", {}, []]) {
+        assert.throws(() => map.forEach(callback), TypeError);
+        assert.throws(() => parameters.forEach(callback), TypeError);
+      }
+    }
+  });
+
+  it("preserves strict thisArg values and propagates callback exceptions", () => {
+    const { parameters } = new MIMEType("text/plain;a=b");
+    const sentinel = new Error("callback failed");
+    for (const thisArg of [undefined, null, 42]) {
+      parameters.forEach(function () {
+        assert.equal(this, thisArg);
+      }, thisArg);
+    }
+    assert.throws(
+      () =>
+        parameters.forEach(() => {
+          throw sentinel;
+        }),
+      (error) => error === sentinel,
+    );
+  });
+});
