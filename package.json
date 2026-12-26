@@ -1,6 +1,6 @@
 {
   "name": "whatwg-mimetype",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "description": "Parses, serializes, and manipulates MIME types, according to the WHATWG MIME Sniffing Standard",
   "keywords": [
     "content-type",
