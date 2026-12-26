@@ -26,7 +26,8 @@ describe("Smoke tests via README intro example", () => {
   });
 
   it("responds to parameter setting", () => {
-    mimeType.parameters.set("charset", "windows-1252");
+    const result = mimeType.parameters.set("charset", "windows-1252");
+    assert.equal(result, mimeType.parameters);
     assert.equal(mimeType.parameters.get("charset"), "windows-1252");
     assert.equal(mimeType.toString(), "text/html;charset=windows-1252");
   });
@@ -78,9 +79,11 @@ describe("MIMETypeParameters object", () => {
     const entries = [];
     const thisArg = { this: "arg" };
     const recordedThisArgs = [];
-    mimeType.parameters.forEach(function (value, name) {
+    const recordedParameters = [];
+    mimeType.parameters.forEach(function (value, name, parameters) {
       entries.push([name, value]);
       recordedThisArgs.push(this);
+      recordedParameters.push(parameters);
     }, thisArg);
 
     assert.deepEqual(entries, [
@@ -90,6 +93,14 @@ describe("MIMETypeParameters object", () => {
     assert.equal(recordedThisArgs.length, 2);
     assert.equal(recordedThisArgs[0], thisArg);
     assert.equal(recordedThisArgs[1], thisArg);
+    assert.equal(recordedParameters.length, 2);
+    assert.equal(recordedParameters[0], mimeType.parameters);
+    assert.equal(recordedParameters[1], mimeType.parameters);
+  });
+
+  it("rejects a non-function forEach() callback even when empty", () => {
+    mimeType.parameters.clear();
+    assert.throws(() => mimeType.parameters.forEach(null), TypeError);
   });
 });
 
