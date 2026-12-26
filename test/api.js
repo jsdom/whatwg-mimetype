@@ -39,6 +39,10 @@ describe("MIMETypeParameters object", () => {
     mimeType = new MIMEType(`Text/HTML;Charset="utf-8";foo="bar"`);
   });
 
+  it("rejects an empty parameter name", () => {
+    assert.throws(() => mimeType.parameters.set("", "a"), /Invalid MIME type parameter name/u);
+  });
+
   it("rejects setting only HTTP token code points in the name", () => {
     assert.throws(() => {
       mimeType.parameters.set("@", "a");
