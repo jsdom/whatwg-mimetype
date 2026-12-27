@@ -111,6 +111,15 @@ describe("scriptable types (HTML, XML, PDF)", () => {
     assert.equal(computedMIMEType(html).essence, "text/html");
   });
 
+  it("should accept only space and > as HTML tag-terminating bytes", () => {
+    const prefix = stringBytes("  <HtMl");
+    assert.equal(computedMIMEType(prefix).essence, "text/plain");
+    for (let byte = 0; byte <= 0xff; ++byte) {
+      const result = computedMIMEType(bytes(...prefix, byte));
+      assert.equal(result.isHTML(), byte === 0x20 || byte === 0x3e, `Byte 0x${byte.toString(16)}`);
+    }
+  });
+
   it("should detect XML when no supplied type", () => {
     const xml = stringBytes("<?xml version='1.0'?>");
     assert.equal(computedMIMEType(xml).essence, "text/xml");
