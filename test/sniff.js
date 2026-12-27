@@ -674,10 +674,14 @@ describe("MP3 without ID3 detection", () => {
     assert.equal(computedMIMEType(mp3).essence, "audio/mpeg");
   });
 
-  it("should not detect MP3 with invalid layer", () => {
-    // 0xFF 0xE0 has layer = 0 which is invalid
-    const notMp3 = bytes(0xff, 0xe0, 0x00, 0x00);
-    assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
+  it("should only accept Layer III in the second frame header", () => {
+    const mp3 = new Uint8Array(417 + 4);
+    mp3.set([0xff, 0xfb, 0x90, 0x00]);
+    for (const byte of [0xf9, 0xfb, 0xfd, 0xff]) {
+      mp3.set([0xff, byte, 0x90, 0x00], 417);
+      const expected = byte === 0xfb ? "audio/mpeg" : "application/octet-stream";
+      assert.equal(computedMIMEType(mp3).essence, expected);
+    }
   });
 
   it("should not detect MP3 with invalid bitrate index", () => {
@@ -692,25 +696,7 @@ describe("MP3 without ID3 detection", () => {
     assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
   });
 
-  it("should not detect MP3 with Layer 2 instead of Layer 3", () => {
-    // Layer bits in byte[1] & 0x06: 01=Layer3, 10=Layer2, 11=Layer1
-    // 0xFD & 0x06 = 0x04, >> 1 = 2 (Layer 2), finalLayer = (4-2) & 3 = 2
-    // Valid sync, valid bitrate/samplerate, but wrong layer
-    const notMp3 = bytes(0xff, 0xfd, 0x90, 0x00);
-    assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
-  });
-
-  it("should not detect MP3 with Layer 1 instead of Layer 3", () => {
-    // 0xFF & 0x06 = 0x06, >> 1 = 3 (Layer 1), finalLayer = (4-3) & 3 = 1
-    const notMp3 = bytes(0xff, 0xff, 0x90, 0x00);
-    assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
-  });
-
-  it("should detect MP3 with MPEG2 version (version bits 01)", () => {
-    // 0xEB: sync (111), version bits 01 (MPEG2 → version=1), layer bits 01 (Layer 3)
-    // version=1 uses scale=72 in frame size calculation
-    // bitrate index 9 = 128kbps, samplerate index 0 = 44100Hz
-    // Frame size = floor(128000 * 72 / 44100) = 208 bytes
+  it("should use a scale of 72 for the reserved version bits 01", () => {
     const mp3Header = [0xff, 0xeb, 0x90, 0x00];
     const frameSize = 208;
     const mp3 = new Uint8Array(frameSize + 4);
@@ -888,16 +874,16 @@ describe("MP3 edge cases", () => {
     assert.equal(computedMIMEType(mp3).essence, "audio/mpeg");
   });
 
-  it("should detect MP3 MPEG2.5 (lower bitrates)", () => {
-    // 0xFF 0xE3 = MPEG2.5 Layer3 (version bits = 00)
-    // 0x40 = bitrate index 4 (32kbps for MPEG2.5), sample rate index 0 (44100Hz per spec table)
-    // Frame size = floor(144 * 32000 / 44100) = 104 bytes
-    const mp3Header = [0xff, 0xe3, 0x40, 0x00];
+  it("should use the unadjusted frequency for MPEG-2 and MPEG-2.5 frame sizes", () => {
+    // Both headers use the table frequency of 44100 Hz for the frame size calculation.
     const frameSize = 104;
-    const mp3 = new Uint8Array(frameSize + 4);
-    mp3.set(mp3Header, 0);
-    mp3.set(mp3Header, frameSize);
-    assert.equal(computedMIMEType(mp3).essence, "audio/mpeg");
+    for (const byte of [0xf3, 0xe3]) {
+      const mp3Header = [0xff, byte, 0x40, 0x00];
+      const mp3 = new Uint8Array(frameSize + 4);
+      mp3.set(mp3Header, 0);
+      mp3.set(mp3Header, frameSize);
+      assert.equal(computedMIMEType(mp3).essence, "audio/mpeg");
+    }
   });
 
   it("should not detect MP3 when second frame header is invalid", () => {
