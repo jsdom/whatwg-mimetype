@@ -468,106 +468,50 @@ describe("HTML with leading whitespace", () => {
 });
 
 describe("MP4 detection", () => {
-  it("should detect MP4 with mp41 brand", () => {
-    // ftyp box: length (12 bytes) + "ftyp" + "mp41"
-    const mp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0x0c, // length = 12
-      0x66,
-      0x74,
-      0x79,
-      0x70, // "ftyp"
-      0x6d,
-      0x70,
-      0x34,
-      0x31, // "mp41"
-    );
-    assert.equal(computedMIMEType(mp4).essence, "video/mp4");
+  it("should match an mp4 prefix in the major brand regardless of the fourth byte", () => {
+    const resource = bytes(0, 0, 0, 12, ...stringBytes("ftypmp4X"));
+    assert.equal(computedMIMEType(resource).essence, "video/mp4");
   });
 
-  it("should detect MP4 with isom brand", () => {
-    const mp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0x0c,
-      0x66,
-      0x74,
-      0x79,
-      0x70,
-      0x69,
-      0x73,
-      0x6f,
-      0x6d, // "isom"
-    );
-    assert.equal(computedMIMEType(mp4).essence, "video/mp4");
+  it("should not match isom alone", () => {
+    const resource = bytes(0, 0, 0, 12, ...stringBytes("ftypisom"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 
-  it("should detect MP4 with compatible brand in list", () => {
-    // ftyp box with unknown primary brand but mp42 in compatible brands
-    const mp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0x14, // length = 20
-      0x66,
-      0x74,
-      0x79,
-      0x70, // "ftyp"
-      0x58,
-      0x58,
-      0x58,
-      0x58, // "XXXX" (unknown brand)
-      0x00,
-      0x00,
-      0x00,
-      0x00, // minor version
-      0x6d,
-      0x70,
-      0x34,
-      0x32, // "mp42" (compatible brand)
-    );
-    assert.equal(computedMIMEType(mp4).essence, "video/mp4");
+  it("should match an mp4 prefix in a later compatible brand", () => {
+    const resource = bytes(0, 0, 0, 24, ...stringBytes("ftypXXXX0000YYYYmp4X"));
+    assert.equal(computedMIMEType(resource).essence, "video/mp4");
   });
 
-  it("should not detect MP4 with invalid length", () => {
-    // ftyp box with length smaller than 12
-    const notMp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0x08, // length = 8 (too small)
-      0x66,
-      0x74,
-      0x79,
-      0x70,
-      0x6d,
-      0x70,
-      0x34,
-      0x31,
-    );
-    assert.notEqual(computedMIMEType(notMp4).essence, "video/mp4");
+  it("should reject compatible brands without a lowercase mp4 prefix", () => {
+    const resource = bytes(0, 0, 0, 24, ...stringBytes("ftypXXXX0000isomMP41"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 
-  it("should not detect MP4 when length exceeds resource size", () => {
-    // ftyp box with length larger than actual data
-    const notMp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0xff, // length = 255 (way too large)
-      0x66,
-      0x74,
-      0x79,
-      0x70,
-      0x6d,
-      0x70,
-      0x34,
-      0x31,
-    );
-    assert.notEqual(computedMIMEType(notMp4).essence, "video/mp4");
+  it("should skip the minor version and stop at the declared box size", () => {
+    const resource = bytes(0, 0, 0, 20, ...stringBytes("ftypXXXXmp41YYYYmp42"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
+  });
+
+  it("should require 12 bytes of input even when the declared box size is smaller", () => {
+    const resource = bytes(0, 0, 0, 8, ...stringBytes("ftypmp41"));
+    assert.equal(computedMIMEType(resource.subarray(0, 11)).essence, "application/octet-stream");
+    assert.equal(computedMIMEType(resource).essence, "video/mp4");
+  });
+
+  it("should reject a box size that is not a multiple of four", () => {
+    const resource = bytes(0, 0, 0, 13, ...stringBytes("ftypmp41!"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
+  });
+
+  it("should reject a box size larger than the input", () => {
+    const resource = bytes(0, 0, 0, 16, ...stringBytes("ftypmp41"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
+  });
+
+  it("should read the box size as an unsigned big-endian integer", () => {
+    const resource = bytes(0x80, 0, 0, 12, ...stringBytes("ftypmp41"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 });
 
@@ -794,9 +738,8 @@ describe("audio/video type sniffing with supplied type", () => {
     assert.equal(result.essence, "audio/mpeg");
   });
 
-  it("should sniff video content when supplied type is video/*", () => {
-    // MP4 with isom brand
-    const mp4 = bytes(0x00, 0x00, 0x00, 0x0c, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d);
+  it("should sniff video in a subarray when the supplied type is video/*", () => {
+    const mp4 = bytes(0xff, 0, 0, 0, 20, ...stringBytes("ftypisom0000mp42")).subarray(1);
     const result = computedMIMEType(mp4, { contentTypeHeader: "video/webm" });
     assert.equal(result.essence, "video/mp4");
   });
@@ -921,39 +864,6 @@ describe("sniffing when type is */*", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
     const result = computedMIMEType(png, { contentTypeHeader: "*/*" });
     assert.equal(result.essence, "image/png");
-  });
-});
-
-describe("MP4 edge cases", () => {
-  it("should not detect MP4 with no matching compatible brands", () => {
-    // ftyp box with unknown primary brand and no matching compatible brands
-    const notMp4 = bytes(
-      0x00,
-      0x00,
-      0x00,
-      0x18, // length = 24
-      0x66,
-      0x74,
-      0x79,
-      0x70, // "ftyp"
-      0x58,
-      0x58,
-      0x58,
-      0x58, // "XXXX" (unknown brand)
-      0x00,
-      0x00,
-      0x00,
-      0x00, // minor version
-      0x59,
-      0x59,
-      0x59,
-      0x59, // "YYYY" (unknown compatible brand)
-      0x5a,
-      0x5a,
-      0x5a,
-      0x5a, // "ZZZZ" (unknown compatible brand)
-    );
-    assert.notEqual(computedMIMEType(notMp4).essence, "video/mp4");
   });
 });
 
