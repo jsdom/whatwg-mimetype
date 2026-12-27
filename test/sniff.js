@@ -219,6 +219,31 @@ describe("Apache bug handling", () => {
     assert.equal(computedMIMEType(text, { contentTypeHeader: "text/plain" }).essence, "text/plain");
   });
 
+  it("should apply the Apache bug check to both text/plain strings and MIMEType objects", () => {
+    for (const contentTypeHeader of ["text/plain", new MIMEType("text/plain")]) {
+      const result = computedMIMEType(bytes(0x00), { contentTypeHeader });
+      assert.equal(result.essence, "application/octet-stream");
+    }
+  });
+
+  it("should stringify the header once and check its exact spelling before parsing", () => {
+    let calls = 0;
+    const contentTypeHeader = {
+      toString() {
+        ++calls;
+        return "text/plain; charset=UTF-8";
+      },
+    };
+    const result = computedMIMEType(bytes(0x00), { contentTypeHeader });
+    assert.equal(calls, 1);
+    assert.equal(result.essence, "application/octet-stream");
+  });
+
+  it("should skip the Apache bug check for a header that only matches after parsing", () => {
+    const result = computedMIMEType(bytes(0x00), { contentTypeHeader: "TEXT/PLAIN" });
+    assert.equal(result.essence, "text/plain");
+  });
+
   it("should apply text/binary rules for text/plain; charset=ISO-8859-1", () => {
     const binary = bytes(0x00, 0x01, 0x02, 0x03);
     const result = computedMIMEType(binary, {
@@ -276,10 +301,8 @@ describe("providedType option", () => {
   });
 
   it("should not check Apache bug for providedType", () => {
-    const text = stringBytes("Hello, world!");
-    // With providedType, Apache bug is not checked, so it goes through normal flow
-    // text/plain is not image/audio/video, so it returns as-is
-    assert.equal(computedMIMEType(text, { providedType: "text/plain" }).essence, "text/plain");
+    const result = computedMIMEType(bytes(0x00), { providedType: "text/plain" });
+    assert.equal(result.essence, "text/plain");
   });
 
   it("should return providedType when content doesn't match any signature", () => {
