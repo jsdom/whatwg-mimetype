@@ -40,7 +40,7 @@ Parsing, serialization, and sniffing are all fairly complex processes; see the s
 - [serialization](https://mimesniff.spec.whatwg.org/#serializing-a-mime-type)
 - [sniffing](https://mimesniff.spec.whatwg.org/#determining-the-computed-mime-type-of-a-resource)
 
-This package's algorithms conform to those of the WHATWG [MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/), as of [commit `e7594d5`](https://github.com/whatwg/mimesniff/commit/e7594d531819053508447f688a3bde465531aca5).
+This package targets the WHATWG [MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/), as of [commit `37f1785`](https://github.com/whatwg/mimesniff/commit/37f1785352a8f981965f7e027ead1193b9ec4b18).
 
 ## APIs
 

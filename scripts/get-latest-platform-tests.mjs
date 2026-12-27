@@ -11,7 +11,7 @@ if (process.env.NO_UPDATE) {
 // 1. Go to https://github.com/web-platform-tests/wpt/tree/master/mimesniff
 // 2. Press "y" on your keyboard to get a permalink
 // 3. Copy the commit hash
-const commitHash = "2dc0ad4f330f0b5647d11b00ae7437b668cb8df3";
+const commitHash = "4ad746aa56904f76f7ae069c404c66de1e30564d";
 
 const urlPrefix = `https://raw.githubusercontent.com/web-platform-tests/wpt/${commitHash}/mimesniff/mime-types/resources/`;
 const targetDir = path.resolve(import.meta.dirname, "..", "test", "web-platform-tests");
