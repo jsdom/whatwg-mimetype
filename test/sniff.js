@@ -295,6 +295,18 @@ describe("isSupported predicate", () => {
 });
 
 describe("providedType option", () => {
+  it("should ignore providedType even when the Content-Type header is empty", () => {
+    const result = computedMIMEType(bytes(0x00), {
+      contentTypeHeader: "",
+      providedType: {
+        toString() {
+          assert.fail("The unused providedType should not be stringified");
+        },
+      },
+    });
+    assert.equal(result.essence, "application/octet-stream");
+  });
+
   it("should sniff image content for providedType", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
     assert.equal(computedMIMEType(png, { providedType: "image/gif" }).essence, "image/png");
