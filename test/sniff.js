@@ -65,6 +65,10 @@ describe("audio/video sniffing", () => {
     assert.equal(computedMIMEType(ogg).essence, "application/ogg");
   });
 
+  it("should require the trailing NUL in the Ogg signature", () => {
+    assert.equal(computedMIMEType(stringBytes("OggS")).essence, "text/plain");
+  });
+
   it("should detect MIDI", () => {
     const midi = bytes(0x4d, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06);
     assert.equal(computedMIMEType(midi).essence, "audio/midi");
@@ -95,13 +99,31 @@ describe("text/binary distinction", () => {
   });
 
   it("should detect binary data", () => {
-    const binary = bytes(0x00, 0x01, 0x02, 0x03);
-    assert.equal(computedMIMEType(binary).essence, "application/octet-stream");
+    for (const byte of [0x00, 0x08, 0x0b, 0x0e, 0x1a, 0x1c, 0x1f]) {
+      const binary = bytes(0x41, byte);
+      assert.equal(
+        computedMIMEType(binary).essence,
+        "application/octet-stream",
+        `Byte 0x${byte.toString(16)}`,
+      );
+    }
   });
 
-  it("should detect UTF-8 BOM as text/plain", () => {
-    const utf8bom = bytes(0xef, 0xbb, 0xbf, 0x48, 0x65, 0x6c, 0x6c, 0x6f);
-    assert.equal(computedMIMEType(utf8bom).essence, "text/plain");
+  it("should treat a BOM as text even when binary bytes follow", () => {
+    for (const bom of [
+      [0xef, 0xbb, 0xbf],
+      [0xfe, 0xff],
+      [0xff, 0xfe],
+    ]) {
+      const resource = bytes(...bom, 0x41, 0x00);
+      assert.equal(
+        computedMIMEType(resource).essence,
+        "text/plain",
+        `BOM ${bom} without a supplied type`,
+      );
+      const result = computedMIMEType(resource, { contentTypeHeader: "text/plain" });
+      assert.equal(result.essence, "text/plain", `BOM ${bom} with the Apache check`);
+    }
   });
 });
 
@@ -112,11 +134,36 @@ describe("scriptable types (HTML, XML, PDF)", () => {
   });
 
   it("should accept only space and > as HTML tag-terminating bytes", () => {
-    const prefix = stringBytes("  <HtMl");
-    assert.equal(computedMIMEType(prefix).essence, "text/plain");
-    for (let byte = 0; byte <= 0xff; ++byte) {
-      const result = computedMIMEType(bytes(...prefix, byte));
-      assert.equal(result.isHTML(), byte === 0x20 || byte === 0x3e, `Byte 0x${byte.toString(16)}`);
+    const prefixes = [
+      "<!doctype html",
+      "<HtMl",
+      "<head",
+      "<script",
+      "<iframe",
+      "<h1",
+      "<div",
+      "<font",
+      "<table",
+      "<a",
+      "<style",
+      "<title",
+      "<b",
+      "<body",
+      "<br",
+      "<p",
+      "<!--",
+    ];
+    for (const prefix of prefixes) {
+      const start = stringBytes(`  ${prefix}`);
+      assert.equal(computedMIMEType(start).essence, "text/plain", prefix);
+      for (let byte = 0; byte <= 0xff; ++byte) {
+        const result = computedMIMEType(bytes(...start, byte));
+        assert.equal(
+          result.isHTML(),
+          byte === 0x20 || byte === 0x3e,
+          `${prefix} followed by 0x${byte.toString(16)}`,
+        );
+      }
     }
   });
 
@@ -197,26 +244,25 @@ describe("noSniff flag", () => {
     assert.equal(result.essence, "text/plain");
   });
 
-  it("should bypass noSniff check for HTML types (step 1 returns before step 3)", () => {
+  it("should preserve a supplied HTML type with noSniff", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    // HTML types are returned at step 1, before noSniff is checked at step 3
-    // (though the result is the same either way)
     const result = computedMIMEType(png, { contentTypeHeader: "text/html", noSniff: true });
     assert.equal(result.essence, "text/html");
   });
 
-  it("should bypass noSniff check for XML types (step 1 returns before step 3)", () => {
+  it("should preserve a supplied XML type with noSniff", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    // XML types are returned at step 1, before noSniff is checked at step 3
     const result = computedMIMEType(png, { contentTypeHeader: "application/xml", noSniff: true });
     assert.equal(result.essence, "application/xml");
   });
 });
 
 describe("Apache bug handling", () => {
-  it("should apply text/binary rules for text/plain Apache bug", () => {
-    const text = stringBytes("Hello, world!");
-    assert.equal(computedMIMEType(text, { contentTypeHeader: "text/plain" }).essence, "text/plain");
+  it("should return plain text without the supplied charset after the Apache check", () => {
+    const result = computedMIMEType(stringBytes("Hello, world!"), {
+      contentTypeHeader: "text/plain; charset=UTF-8",
+    });
+    assert.equal(result.toString(), "text/plain");
   });
 
   it("should apply the Apache bug check to both text/plain strings and MIMEType objects", () => {
@@ -244,12 +290,13 @@ describe("Apache bug handling", () => {
     assert.equal(result.essence, "text/plain");
   });
 
-  it("should apply text/binary rules for text/plain; charset=ISO-8859-1", () => {
-    const binary = bytes(0x00, 0x01, 0x02, 0x03);
-    const result = computedMIMEType(binary, {
-      contentTypeHeader: "text/plain; charset=ISO-8859-1",
-    });
-    assert.equal(result.essence, "application/octet-stream");
+  it("should apply the Apache check to both listed spellings of ISO-8859-1", () => {
+    for (const charset of ["ISO-8859-1", "iso-8859-1"]) {
+      const result = computedMIMEType(bytes(0x00), {
+        contentTypeHeader: `text/plain; charset=${charset}`,
+      });
+      assert.equal(result.essence, "application/octet-stream");
+    }
   });
 
   it("should not apply Apache bug for other text types", () => {
@@ -432,14 +479,11 @@ describe("parameter preservation", () => {
     assert.equal(result.parameters.get("charset"), "utf-8");
   });
 
-  it("should preserve parameters with noSniff", () => {
+  it("should preserve the supplied type and parameters with noSniff", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    const result = computedMIMEType(png, {
-      contentTypeHeader: "text/css; charset=utf-8",
-      noSniff: true,
-    });
-    assert.equal(result.essence, "text/css");
-    assert.equal(result.parameters.get("charset"), "utf-8");
+    const contentTypeHeader = "image/gif;foo=bar";
+    const result = computedMIMEType(png, { contentTypeHeader, noSniff: true });
+    assert.equal(result.toString(), contentTypeHeader);
   });
 
   it("should preserve parameters when returning supplied type unchanged", () => {
@@ -458,19 +502,19 @@ describe("parameter preservation", () => {
 
   it("should not have parameters when sniffing detects a type", () => {
     const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-    const result = computedMIMEType(png);
+    const result = computedMIMEType(png, { contentTypeHeader: "image/gif;foo=bar" });
     assert.equal(result.essence, "image/png");
     assert.equal(result.parameters.size, 0);
   });
 });
 
 describe("resource header truncation", () => {
-  it("should truncate resources larger than 1445 bytes", () => {
-    // Create a resource larger than 1445 bytes with PNG signature at the start
-    const largeResource = new Uint8Array(2000);
-    // PNG signature
-    largeResource.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-    assert.equal(computedMIMEType(largeResource).essence, "image/png");
+  it("should inspect exactly the first 1445 bytes of a longer resource", () => {
+    const resource = new Uint8Array(1446).fill(0x41);
+    resource[1445] = 0x00;
+    assert.equal(computedMIMEType(resource).essence, "text/plain");
+    resource[1444] = 0x00;
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 });
 
@@ -515,6 +559,16 @@ describe("MP4 detection", () => {
   it("should match an mp4 prefix in the major brand regardless of the fourth byte", () => {
     const resource = bytes(0, 0, 0, 12, ...stringBytes("ftypmp4X"));
     assert.equal(computedMIMEType(resource).essence, "video/mp4");
+  });
+
+  it("should require ftyp before the major brand", () => {
+    const resource = bytes(0, 0, 0, 12, ...stringBytes("freemp41"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
+  });
+
+  it("should require all three bytes of the mp4 brand prefix", () => {
+    const resource = bytes(0, 0, 0, 12, ...stringBytes("ftypmp3X"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 
   it("should not match isom alone", () => {
@@ -606,9 +660,25 @@ describe("WebM detection", () => {
     assert.equal(computedMIMEType(webm).essence, "video/webm");
   });
 
-  it("should not detect WebM without EBML header", () => {
-    const notWebm = bytes(0x00, 0x00, 0x00, 0x00);
-    assert.notEqual(computedMIMEType(notWebm).essence, "video/webm");
+  it("should require the EBML header even with a valid WebM DocType", () => {
+    const resource = bytes(0x1a, 0x45, 0xdf, 0xa2, 0x42, 0x82, 0x84, ...stringBytes("webm"), 0x00);
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
+  });
+
+  it("should skip both bytes of a two-byte VINT", () => {
+    const resource = bytes(
+      0x1a,
+      0x45,
+      0xdf,
+      0xa3,
+      0x42,
+      0x82,
+      0x40,
+      0x04,
+      ...stringBytes("webm"),
+      0x00,
+    );
+    assert.equal(computedMIMEType(resource).essence, "video/webm");
   });
 
   it("should not detect WebM with too short resource", () => {
@@ -625,7 +695,7 @@ describe("WebM detection", () => {
   it("should not detect WebM when VINT indicates length exceeding resource", () => {
     // A 0x00 VINT byte has no leading 1 bit, so parseVint returns 8 (max VINT length).
     // Adding 8 to iter exceeds the resource length, so WebM is not detected.
-    const notWebm = bytes(0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x00, 0x77, 0x65, 0x62, 0x6d);
+    const notWebm = bytes(0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x00, 0x77, 0x65, 0x62, 0x6d, 0x00);
     assert.notEqual(computedMIMEType(notWebm).essence, "video/webm");
   });
 
@@ -633,6 +703,11 @@ describe("WebM detection", () => {
     // EBML header + DocType + valid VINT but resource ends before "webm" can fit
     const notWebm = bytes(0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84, 0x77, 0x65);
     assert.notEqual(computedMIMEType(notWebm).essence, "video/webm");
+  });
+
+  it("should stop when exactly four bytes remain after the VINT", () => {
+    const resource = bytes(0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84, ...stringBytes("webm"));
+    assert.equal(computedMIMEType(resource).essence, "application/octet-stream");
   });
 
   it("should not detect WebM when DocType value is not 'webm'", () => {
@@ -657,15 +732,14 @@ describe("WebM detection", () => {
     assert.notEqual(computedMIMEType(notWebm).essence, "video/webm");
   });
 
-  it("should not detect WebM when scanning past DocType without finding valid match", () => {
-    // EBML header but no DocType element found in bytes 4-37
-    const notWebm = new Uint8Array(38);
-    notWebm[0] = 0x1a;
-    notWebm[1] = 0x45;
-    notWebm[2] = 0xdf;
-    notWebm[3] = 0xa3;
-    // Rest are zeros (no 0x42 0x82 pattern)
-    assert.notEqual(computedMIMEType(notWebm).essence, "video/webm");
+  it("should scan for WebM DocType up to and including offset 37", () => {
+    for (const offset of [37, 38]) {
+      const resource = new Uint8Array(46);
+      resource.set([0x1a, 0x45, 0xdf, 0xa3]);
+      resource.set([0x42, 0x82, 0x84, ...stringBytes("webm")], offset);
+      const expected = offset === 37 ? "video/webm" : "application/octet-stream";
+      assert.equal(computedMIMEType(resource).essence, expected);
+    }
   });
 
   it("should not detect WebM when padded zeros push offset beyond available bytes", () => {
@@ -719,16 +793,18 @@ describe("MP3 without ID3 detection", () => {
     }
   });
 
-  it("should not detect MP3 with invalid bitrate index", () => {
-    // Bitrate index 15 is invalid
-    const notMp3 = bytes(0xff, 0xfb, 0xf0, 0x00);
-    assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
-  });
-
-  it("should not detect MP3 with invalid sample rate index", () => {
-    // Sample rate index 3 is invalid
-    const notMp3 = bytes(0xff, 0xfb, 0x0c, 0x00);
-    assert.notEqual(computedMIMEType(notMp3).essence, "audio/mpeg");
+  it("should check the sync bits and rate indexes in the second MP3 header", () => {
+    const mp3 = new Uint8Array(417 + 4);
+    mp3.set([0xff, 0xfb, 0x90, 0x00]);
+    for (const [field, header] of [
+      ["first sync byte", [0xfe, 0xfb, 0x90, 0x00]],
+      ["remaining sync bits", [0xff, 0xdb, 0x90, 0x00]],
+      ["bitrate index 15", [0xff, 0xfb, 0xf0, 0x00]],
+      ["sample rate index 3", [0xff, 0xfb, 0x9c, 0x00]],
+    ]) {
+      mp3.set(header, 417);
+      assert.equal(computedMIMEType(mp3).essence, "application/octet-stream", field);
+    }
   });
 
   it("should use a scale of 72 for the reserved version bits 01", () => {
@@ -738,26 +814,6 @@ describe("MP3 without ID3 detection", () => {
     mp3.set(mp3Header, 0);
     mp3.set(mp3Header, frameSize);
     assert.equal(computedMIMEType(mp3).essence, "audio/mpeg");
-  });
-});
-
-describe("UTF-16 BOM detection in text/binary rules", () => {
-  it("should detect UTF-16 BE BOM as text/plain with Apache bug", () => {
-    const utf16be = bytes(0xfe, 0xff, 0x00, 0x48, 0x00, 0x69);
-    const result = computedMIMEType(utf16be, { contentTypeHeader: "text/plain" });
-    assert.equal(result.essence, "text/plain");
-  });
-
-  it("should detect UTF-16 LE BOM as text/plain with Apache bug", () => {
-    const utf16le = bytes(0xff, 0xfe, 0x48, 0x00, 0x69, 0x00);
-    const result = computedMIMEType(utf16le, { contentTypeHeader: "text/plain" });
-    assert.equal(result.essence, "text/plain");
-  });
-
-  it("should detect UTF-8 BOM as text/plain with Apache bug", () => {
-    const utf8bom = bytes(0xef, 0xbb, 0xbf, 0x48, 0x65, 0x6c, 0x6c, 0x6f);
-    const result = computedMIMEType(utf8bom, { contentTypeHeader: "text/plain" });
-    assert.equal(result.essence, "text/plain");
   });
 });
 
@@ -774,10 +830,16 @@ describe("audio/video type sniffing with supplied type", () => {
     assert.equal(result.essence, "video/mp4");
   });
 
-  it("should sniff application/ogg when supplied type is application/ogg", () => {
-    // OGG signature
+  it("should sniff audio when the supplied type is application/ogg", () => {
+    const result = computedMIMEType(stringBytes("ID3"), {
+      contentTypeHeader: "application/ogg;foo=bar",
+    });
+    assert.equal(result.toString(), "audio/mpeg");
+  });
+
+  it("should detect Ogg when the supplied type is audio/wav", () => {
     const ogg = bytes(0x4f, 0x67, 0x67, 0x53, 0x00);
-    const result = computedMIMEType(ogg, { contentTypeHeader: "application/ogg" });
+    const result = computedMIMEType(ogg, { contentTypeHeader: "audio/wav" });
     assert.equal(result.essence, "application/ogg");
   });
 
@@ -805,10 +867,10 @@ describe("additional audio/video signatures", () => {
       0x4f,
       0x52,
       0x4d, // "FORM"
-      0x00,
-      0x00,
-      0x00,
-      0x00, // size (ignored)
+      0x01,
+      0x02,
+      0x03,
+      0x04, // size (ignored)
       0x41,
       0x49,
       0x46,
@@ -824,10 +886,10 @@ describe("additional audio/video signatures", () => {
       0x49,
       0x46,
       0x46, // "RIFF"
-      0x00,
-      0x00,
-      0x00,
-      0x00, // size (ignored)
+      0x01,
+      0x02,
+      0x03,
+      0x04, // size (ignored)
       0x41,
       0x56,
       0x49,
@@ -843,10 +905,10 @@ describe("additional audio/video signatures", () => {
       0x49,
       0x46,
       0x46, // "RIFF"
-      0x00,
-      0x00,
-      0x00,
-      0x00, // size (ignored)
+      0x01,
+      0x02,
+      0x03,
+      0x04, // size (ignored)
       0x57,
       0x41,
       0x56,
@@ -862,10 +924,10 @@ describe("additional audio/video signatures", () => {
       0x49,
       0x46,
       0x46, // "RIFF"
-      0x00,
-      0x00,
-      0x00,
-      0x00, // size (ignored)
+      0x01,
+      0x02,
+      0x03,
+      0x04, // size (ignored)
       0x57,
       0x45,
       0x42,
