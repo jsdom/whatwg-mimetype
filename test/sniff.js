@@ -1,16 +1,9 @@
 "use strict";
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const NodeMIMEType = require("node:util").MIMEType;
 
 const { MIMEType, computedMIMEType } = require("..");
-
-// Try to import Node.js built-in MIMEType (available in Node v22+)
-let NodeMIMEType = null;
-try {
-  NodeMIMEType = require("node:util").MIMEType;
-} catch {
-  // Not available in this Node version
-}
 
 // Helper to create Uint8Array from byte values
 function bytes(...values) {
@@ -391,16 +384,14 @@ describe("MIME type input formats", () => {
       assert.equal(result.parameters.get("charset"), "utf-8");
     });
 
-    if (NodeMIMEType) {
-      it("should accept a Node.js util.MIMEType", () => {
-        const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-        const mimeType = new NodeMIMEType("text/html; charset=utf-8");
-        const result = computedMIMEType(png, { contentTypeHeader: mimeType });
-        assert.equal(result.essence, "text/html");
-        // Return type is always whatwg-mimetype, so use .parameters
-        assert.equal(result.parameters.get("charset"), "utf-8");
-      });
-    }
+    it("should accept a Node.js util.MIMEType", () => {
+      const png = bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+      const mimeType = new NodeMIMEType("text/html; charset=utf-8");
+      const result = computedMIMEType(png, { contentTypeHeader: mimeType });
+      assert.equal(result.essence, "text/html");
+      // Return type is always whatwg-mimetype, so use .parameters
+      assert.equal(result.parameters.get("charset"), "utf-8");
+    });
   });
 
   describe("providedType", () => {
@@ -418,16 +409,14 @@ describe("MIME type input formats", () => {
       assert.equal(result.parameters.get("charset"), "utf-8");
     });
 
-    if (NodeMIMEType) {
-      it("should accept a Node.js util.MIMEType", () => {
-        const unknown = bytes(0x00, 0x00, 0x00, 0x00);
-        const mimeType = new NodeMIMEType("text/css; charset=utf-8");
-        const result = computedMIMEType(unknown, { providedType: mimeType });
-        assert.equal(result.essence, "text/css");
-        // Return type is always whatwg-mimetype, so use .parameters
-        assert.equal(result.parameters.get("charset"), "utf-8");
-      });
-    }
+    it("should accept a Node.js util.MIMEType", () => {
+      const unknown = bytes(0x00, 0x00, 0x00, 0x00);
+      const mimeType = new NodeMIMEType("text/css; charset=utf-8");
+      const result = computedMIMEType(unknown, { providedType: mimeType });
+      assert.equal(result.essence, "text/css");
+      // Return type is always whatwg-mimetype, so use .parameters
+      assert.equal(result.parameters.get("charset"), "utf-8");
+    });
   });
 });
 
