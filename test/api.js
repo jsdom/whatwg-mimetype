@@ -84,7 +84,7 @@ describe("MIMETypeParameters object", () => {
     const thisArg = { this: "arg" };
     const recordedThisArgs = [];
     const recordedParameters = [];
-    mimeType.parameters.forEach(function (value, name, parameters) {
+    mimeType.parameters.forEach(function recordEntry(value, name, parameters) {
       entries.push([name, value]);
       recordedThisArgs.push(this);
       recordedParameters.push(parameters);
